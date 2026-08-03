@@ -7,7 +7,8 @@
   "bin": {
     "riposte-import": "src/cli.ts",
     "riposte-import-html": "src/cli-html.ts",
-    "riposte-migrate": "src/cli-migrate.ts"
+    "riposte-migrate": "src/cli-migrate.ts",
+    "riposte-import-ograf": "src/cli-ograf.ts"
   },
   "scripts": {
     "check": "tsc -p .",

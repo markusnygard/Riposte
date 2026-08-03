@@ -10,6 +10,7 @@
  */
 
 export { importLoo, type LooImportResult } from './import-loo.ts';
+export { importOgraf, type OgrafImportResult } from './import-ograf.ts';
 export { convertComposition, type AssetResolver } from './convert.ts';
 export { AssetPool, decodeContent } from './assets.ts';
 export { cleanupLayerNames, migrateSceneScripts, restructureHoldLayers, type MigrateResult } from './migrate-scripts.ts';
