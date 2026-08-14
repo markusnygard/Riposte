@@ -690,44 +690,128 @@ class EditorState {
     this.flash(`imported ${allScenes.length} scene(s) from ${files.length} .loo file(s) into ${name}`);
   }
 
-  /** Import an OGraf graphic folder from a local disk path into a set. */
-  async importOgrafSet(ografDir: string, setName: string): Promise<void> {
-    if (!ografDir.trim() || !setName.trim()) return;
-    // create the set if it doesn't exist
-    if (!this.sets.some((s) => s.root === 'projects' && s.name === setName)) {
-      this.status = `creating set "${setName}"…`;
-      const cr = await fetch('/api/set/create', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: setName }),
-      });
-      if (!cr.ok) {
-        const err = (await cr.json()) as Record<string, unknown>;
-        this.flash(`CREATE FAILED: ${err['error'] ?? cr.status}`);
-        return;
-      }
-    }
-    this.status = 'importing OGraf…';
+  // ---- portable project bundles (.set whole set / .rip one scene) ----------
+
+  /** A parsed `.set` bundle awaiting an overwrite / new-name decision. */
+  pendingSetImport = $state<Record<string, unknown> | null>(null);
+  /** A parsed `.rip` bundle awaiting an overwrite / new-name decision. */
+  pendingSceneImport = $state<Record<string, unknown> | null>(null);
+  /** Default (existing) name shown in the conflict dialog. */
+  conflictDefaultName = $state('');
+  /** New-name textfield value in the conflict dialog. */
+  conflictNewName = $state('');
+
+  /** Save Set As — download the whole project as a `.set` bundle. */
+  saveSetAs(ref: SetRef | null): void {
+    const s = ref ?? this.setRef;
+    if (!s) return;
+    triggerDownload(`/api/set/export-set?root=${encodeURIComponent(s.root)}&name=${encodeURIComponent(s.name)}`);
+  }
+
+  /** Save Scene As — download one scene (its components + referenced assets) as a `.rip` bundle. */
+  saveSceneAs(file: string): void {
+    const ref = this.setRef;
+    if (!ref) return;
+    triggerDownload(
+      `/api/set/export-scene?root=${encodeURIComponent(ref.root)}&name=${encodeURIComponent(ref.name)}&scene=${encodeURIComponent(file)}`,
+    );
+  }
+
+  /** Open Set — parse a `.set` file and import it (conflict → dialog). */
+  async openSetFile(file: File): Promise<void> {
     try {
-      const res = await fetch('/api/set/import-ograf', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ root: 'projects', name: setName, ografDir }),
-      });
-      const r = (await res.json()) as Record<string, unknown>;
-      if (!res.ok) {
-        this.flash(`OGRAF IMPORT FAILED: ${r['error'] ?? res.status}`);
-        return;
-      }
-      for (const w of (r['warnings'] as string[]) ?? []) console.warn(`ograf: ${w}`);
-      this.ografImportDialogOpen = false;
-      await this.loadSets();
-      const ref = this.sets.find((s) => s.root === 'projects' && s.name === setName);
-      if (ref) await this.openSet(ref);
-      this.flash(`imported OGraf → ${r['scene']} (${(r['sceneFile'] as string) ?? '?'})`);
+      const project = JSON.parse(await file.text()) as Record<string, unknown>;
+      await this.importSetBundle(project, undefined, false);
     } catch (err) {
-      this.flash(`OGRAF IMPORT FAILED: ${err instanceof Error ? err.message : err}`);
+      this.flash(`OPEN SET FAILED: ${err instanceof Error ? err.message : err}`);
     }
+  }
+
+  /** Import Scene — parse a `.rip` file and merge it into the current set (conflict → dialog). */
+  async importSceneFile(file: File): Promise<void> {
+    try {
+      const scene = JSON.parse(await file.text()) as Record<string, unknown>;
+      await this.importSceneBundle(scene, false);
+    } catch (err) {
+      this.flash(`IMPORT SCENE FAILED: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+
+  /** POST a `.set` bundle; a name conflict parks it for the overwrite/new-name dialog. */
+  async importSetBundle(project: Record<string, unknown>, name: string | undefined, overwrite: boolean): Promise<void> {
+    const res = await fetch('/api/set/import-set', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ project, name, overwrite }),
+    });
+    if (res.status === 409) {
+      this.pendingSetImport = project;
+      this.conflictDefaultName = String(project['name'] ?? '');
+      this.conflictNewName = '';
+      return;
+    }
+    const r = (await res.json()) as Record<string, unknown>;
+    if (!res.ok) {
+      this.flash(`OPEN SET FAILED: ${r['error'] ?? res.status}`);
+      return;
+    }
+    this.pendingSetImport = null;
+    await this.loadSets();
+    const ref = this.sets.find((s) => s.root === 'projects' && s.name === r['name']);
+    if (ref) await this.openSet(ref);
+    this.flash(`opened set "${r['name']}"`);
+  }
+
+  /** POST a `.rip` bundle into the current set; a name conflict parks it for the dialog. */
+  async importSceneBundle(scene: Record<string, unknown>, overwrite: boolean): Promise<void> {
+    const ref = this.setRef;
+    if (!ref) return;
+    const q = `root=${encodeURIComponent(ref.root)}&name=${encodeURIComponent(ref.name)}`;
+    const res = await fetch(`/api/set/import-scene?${q}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ scene, overwrite }),
+    });
+    if (res.status === 409) {
+      this.pendingSceneImport = scene;
+      this.conflictDefaultName = String(scene['name'] ?? '');
+      this.conflictNewName = '';
+      return;
+    }
+    const r = (await res.json()) as Record<string, unknown>;
+    if (!res.ok) {
+      this.flash(`IMPORT SCENE FAILED: ${r['error'] ?? res.status}`);
+      return;
+    }
+    this.pendingSceneImport = null;
+    await this.reloadBundle();
+    if (typeof r['sceneFile'] === 'string') this.openScene(r['sceneFile']);
+    this.flash(`imported scene → ${r['sceneFile']}`);
+  }
+
+  /** Conflict-dialog action: overwrite the existing item, or import under a new name. */
+  async resolveConflict(kind: 'set' | 'scene', newName: string, overwrite: boolean): Promise<void> {
+    if (kind === 'set') {
+      const project = this.pendingSetImport;
+      if (!project) return;
+      if (overwrite) await this.importSetBundle(project, undefined, true);
+      else if (newName.trim()) await this.importSetBundle(project, newName.trim(), false);
+      else this.flash('enter a new name or choose overwrite');
+    } else {
+      const scene = this.pendingSceneImport;
+      if (!scene) return;
+      if (overwrite) await this.importSceneBundle(scene, true);
+      else if (newName.trim()) {
+        scene['name'] = newName.trim();
+        await this.importSceneBundle(scene, false);
+      } else this.flash('enter a new name or choose overwrite');
+    }
+  }
+
+  /** Dismiss the conflict dialog without importing. */
+  cancelConflict(): void {
+    this.pendingSetImport = null;
+    this.pendingSceneImport = null;
   }
 
   /** Upload asset files into the open set; fonts are auto-registered. */
@@ -1700,9 +1784,6 @@ class EditorState {
   /** Export dialog — target folder selection for every export. */
   exportDialogOpen = $state(false);
 
-  /** OGraf import dialog — folder path picker. */
-  ografImportDialogOpen = $state(false);
-
   deploySet(): void {
     if (!this.setRef) return;
     this.deployDialogOpen = true;
@@ -1859,6 +1940,16 @@ export function dispPropValue(p: StyleProperty | undefined, def: PropDef, frame:
  */
 function sceneNameOf(file: string): string {
   return file.replace(/^scenes\//, '').replace(/\.json$/, '');
+}
+
+/** Trigger a browser download for a GET endpoint that sets Content-Disposition. */
+function triggerDownload(url: string): void {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = '';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 }
 
 /**
