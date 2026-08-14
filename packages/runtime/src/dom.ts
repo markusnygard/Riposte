@@ -860,9 +860,22 @@ function bindStyle(el: SceneElement, node: HTMLElement, dynamics: DynamicBinding
       if (s.width && bindAxis !== 'x' && bindAxis !== 'both') node.style.width = `${numberAtFrame(s.width, frame, 0)}px`;
       if (s.height && bindAxis !== 'y' && bindAxis !== 'both') node.style.height = `${numberAtFrame(s.height, frame, 0)}px`;
     }
-    // translate to center point, center self, then rotate/scale about center
+    // translate to the authored anchor point, then rotate/scale about it.
+    // For autoSize text, textAlign / verticalAlign control the anchor origin
+    // (left/center/right for x, top/middle/bottom for y), matching Loopic/OGraf
+    // conventions where x/y define the aligned edge.
+    let anchorX = '-50%';
+    let anchorY = '-50%';
+    if (autoSized) {
+      const ta = (el as { textAlign?: string }).textAlign ?? 'center';
+      const va = (el as { verticalAlign?: string }).verticalAlign ?? 'middle';
+      if (ta === 'left') anchorX = '0%';
+      else if (ta === 'right') anchorX = '-100%';
+      if (va === 'top') anchorY = '0%';
+      else if (va === 'bottom') anchorY = '-100%';
+    }
     node.style.transform =
-      `translate(${x}px, ${y}px) translate(-50%, -50%)` +
+      `translate(${x}px, ${y}px) translate(${anchorX}, ${anchorY})` +
       (rot ? ` rotate(${rot}deg)` : '') +
       (sx !== 1 || sy !== 1 ? ` scale(${sx}, ${sy})` : '');
   };
