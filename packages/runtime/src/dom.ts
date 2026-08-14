@@ -676,9 +676,9 @@ function buildElement(
       if (el.borderRadius) {
         const br = el.borderRadius;
         if (br.keyframes?.length) {
-          dynamics.push({ apply: (f) => (node.style.borderRadius = `${numberAtFrame(br, f, 0)}px`) });
+          dynamics.push({ apply: (f) => { const v = valueAtFrame(br, f); node.style.borderRadius = cssRadius(v); } });
         } else {
-          node.style.borderRadius = `${Number(br.value) || 0}px`;
+          node.style.borderRadius = cssRadius(br.value);
         }
       }
       break;
@@ -876,7 +876,7 @@ function bindStyle(el: SceneElement, node: HTMLElement, dynamics: DynamicBinding
     const style = node.style as unknown as Record<string, string>;
     const apply = (frame: number) => {
       const v = valueAtFrame(sp, frame);
-      style[def.css] = def.px && typeof v === 'number' ? `${v}px` : String(v);
+      style[def.css] = prop === 'borderRadius' ? cssRadius(v) : (def.px && typeof v === 'number' ? `${v}px` : String(v));
     };
     if (sp.keyframes?.length) dynamics.push({ apply });
     else apply(0);
