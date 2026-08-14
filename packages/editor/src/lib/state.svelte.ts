@@ -18,7 +18,7 @@ export interface SetRef {
 }
 
 export interface SetExportSettings {
-  mode?: 'external' | 'baked';
+  mode?: 'external' | 'baked' | 'ograf' | 'spx';
   preloadAssets?: boolean;
   imageFormat?: 'png' | 'webp';
   webpQuality?: number | 'lossless';
@@ -1505,17 +1505,60 @@ class EditorState {
     });
   }
 
-  /** Build CasparCG templates into the set's own export/ folder (incremental). */
-  async exportSet(): Promise<void> {
+  /** All data-binding keys in the current scene. */
+  getSceneKeys(): { field: string; value: string; ftype: string }[] {
+    if (!this.scene) return [];
+    const byKey = new Map<string, { value: string; ftype: string }>();
+    for (const layer of this.scene.composition.layers) {
+      const el = layer.element as { key?: string; content?: string; type: string };
+      if (!el.key) continue;
+      const ftype = el.type === 'imageLoader' ? 'filelist' 
+        : el.type === 'image' ? 'hidden'
+        : 'textfield';
+      const value = el.type === 'text' ? (el.content ?? '') : '';
+      byKey.set(el.key, { 
+        value: this.scene.previewData?.[el.key] ?? value,
+        ftype,
+      });
+    }
+    return [...byKey.entries()].map(([field, info]) => ({
+      field,
+      value: info.value,
+      ftype: info.ftype,
+    }));
+  }
+
+  /** Load saved SPX field configuration from localStorage. */
+  loadSpxFields(): { field: string; ftype: string; title: string; value: string }[] {
+    const key = `riposte.spxFields.${this.setRef?.name ?? ''}.${this.sceneFile ?? ''}`;
+    try {
+      const saved = localStorage.getItem(key);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Save SPX field configuration to localStorage. */
+  saveSpxFields(fields: { field: string; ftype: string; title: string; value: string }[]): void {
+    const key = `riposte.spxFields.${this.setRef?.name ?? ''}.${this.sceneFile ?? ''}`;
+    localStorage.setItem(key, JSON.stringify(fields));
+  }
+
+  /** Build templates into a chosen directory (incremental). */
+  async exportSet(outDir?: string, spxFields?: { field?: string; ftype: string; title?: string; value?: string }[]): Promise<void> {
     if (!this.setRef) return;
     const saved = await this.saveAll();
     if (saved) this.flash(`saved ${saved} scene(s) with unsaved edits`);
     this.flash('exporting…');
     try {
+      const body: Record<string, unknown> = { root: this.setRef.root, name: this.setRef.name };
+      if (outDir) body['outDir'] = outDir;
+      if (spxFields) body['spxFields'] = spxFields;
       const res = await fetch('/api/export', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ root: this.setRef.root, name: this.setRef.name }),
+        body: JSON.stringify(body),
       });
       const r = await res.json();
       if (!res.ok) throw new Error(r.error ?? `server responded ${res.status}`);
@@ -1525,6 +1568,10 @@ class EditorState {
           `${r.assetsCopied} assets copied (${r.assetsUpToDate} up to date, ${mb} MB total)`,
       );
       if (r.warnings?.length) console.warn('export warnings', r.warnings);
+      if (outDir) {
+        localStorage.setItem('riposte.exportDir', outDir);
+        this.exportDialogOpen = false;
+      }
       this.reportContract(r.contract);
     } catch (err) {
       this.flash(`EXPORT FAILED: ${err instanceof Error ? err.message : err}`);
@@ -1553,6 +1600,9 @@ class EditorState {
 
   /** The Deploy button opens the dialog (target dir + force option). */
   deployDialogOpen = $state(false);
+
+  /** Export dialog — target folder + SPX field configuration for every export. */
+  exportDialogOpen = $state(false);
 
   deploySet(): void {
     if (!this.setRef) return;

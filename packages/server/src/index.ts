@@ -338,12 +338,12 @@ async function apiDeletePreset(req: IncomingMessage, res: ServerResponse): Promi
 
 /** Export a set to CasparCG templates. Default target: <set-dir>/export. */
 async function apiExport(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const body = (await readBody(req)) as { root: string; name: string; mode?: 'external' | 'baked'; outDir?: string };
+  const body = (await readBody(req)) as { root: string; name: string; mode?: 'external' | 'baked' | 'ograf' | 'spx'; outDir?: string; spxFields?: { field?: string; ftype: string; title?: string; value?: string }[] };
   const url = new URL(`/?root=${encodeURIComponent(body.root)}&name=${encodeURIComponent(body.name)}`, 'http://x');
   const setDir = setDirOf(url);
   // relative paths resolve against the repo root, not the server CWD
   const outDir = body.outDir?.trim() ? resolve(repoRoot, body.outDir.trim()) : join(setDir, 'export');
-  const result = await exportSet(setDir, outDir, body.mode ? { mode: body.mode } : {});
+  const result = await exportSet(setDir, outDir, body.mode ? { mode: body.mode, spxFields: body.spxFields } : {});
   return json(res, { ...result, contract: await runContractChecks(setDir) });
 }
 
@@ -409,7 +409,7 @@ async function apiContractConfig(req: IncomingMessage, res: ServerResponse): Pro
  * the target dir has and the export doesn't.
  */
 async function apiDeploy(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const body = (await readBody(req)) as { root: string; name: string; targetDir: string; mode?: 'external' | 'baked'; force?: boolean };
+  const body = (await readBody(req)) as { root: string; name: string; targetDir: string; mode?: 'external' | 'baked' | 'ograf' | 'spx'; force?: boolean };
   const url = new URL(`/?root=${encodeURIComponent(body.root)}&name=${encodeURIComponent(body.name)}`, 'http://x');
   const setDir = setDirOf(url);
   const targetDir = resolve(repoRoot, (body.targetDir ?? '').trim());
@@ -451,7 +451,7 @@ async function apiSetSettings(req: IncomingMessage, res: ServerResponse): Promis
   const e = body.export ?? {};
   const patch: Record<string, unknown> = {};
   if (e.mode !== undefined) {
-    if (e.mode !== 'external' && e.mode !== 'baked') throw Object.assign(new Error('bad mode'), { status: 400 });
+    if (e.mode !== 'external' && e.mode !== 'baked' && e.mode !== 'ograf' && e.mode !== 'spx') throw Object.assign(new Error('bad mode'), { status: 400 });
     patch['mode'] = e.mode;
   }
   if (e.preloadAssets !== undefined) patch['preloadAssets'] = !!e.preloadAssets;
