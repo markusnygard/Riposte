@@ -492,6 +492,11 @@ class EditorState {
         this.onRemotePreset(JSON.parse(data));
       });
     }
+    for (const ev of ['set-deleted', 'set-created']) {
+      es.addEventListener(ev, async () => {
+        await this.loadSets();
+      });
+    }
   }
 
   private async onRemoteOpen(p: { root: string; name: string; file?: string; frame?: number }): Promise<void> {
@@ -603,6 +608,52 @@ class EditorState {
     if (ref) await this.openSet(ref);
     this.flash(`created set ${name}`);
     return ref;
+  }
+
+  /** Delete a set entirely (projects/ only). */
+  async deleteSet(s: SetRef): Promise<void> {
+    if (s.root !== 'projects') return;
+    if (!confirm(`Delete set "${s.name}" and all its scenes? This cannot be undone.`)) return;
+    try {
+      const res = await fetch('/api/set/delete', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ root: s.root, name: s.name }),
+      });
+      if (!res.ok) {
+        const r = (await res.json()) as Record<string, unknown>;
+        this.flash(`DELETE FAILED: ${r['error'] ?? res.status}`);
+        return;
+      }
+      if (this.setRef === s) this.setRef = null;
+      await this.loadSets();
+      this.flash(`deleted set "${s.name}"`);
+    } catch (err) {
+      this.flash(`DELETE FAILED: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+
+  /** Duplicate a set under a new name. */
+  async duplicateSet(s: SetRef): Promise<void> {
+    if (s.root !== 'projects') return;
+    const newName = prompt('Duplicate as:', `${s.name}-copy`)?.trim();
+    if (!newName) return;
+    try {
+      const res = await fetch('/api/set/duplicate', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ root: s.root, name: s.name, newName }),
+      });
+      if (!res.ok) {
+        const r = (await res.json()) as Record<string, unknown>;
+        this.flash(`DUPLICATE FAILED: ${r['error'] ?? res.status}`);
+        return;
+      }
+      await this.loadSets();
+      this.flash(`duplicated → "${newName}"`);
+    } catch (err) {
+      this.flash(`DUPLICATE FAILED: ${err instanceof Error ? err.message : err}`);
+    }
   }
 
   /** Upload .loo files into an existing or new set; the server-side importer
@@ -1132,9 +1183,14 @@ class EditorState {
     if (!layer) return;
     if (layer.element.key) this.setElementKey(id, value);
     else {
+      const oldName = layer.name;
       this.mutate('rename layer', (scene) => {
         const l = scene.composition.layers.find((x) => x.id === id);
-        if (l) l.name = value;
+        if (!l) return;
+        l.name = value;
+        // Auto-set isGuide when named "reference" (case-insensitive)
+        if (/^reference$/i.test(value)) l.isGuide = true;
+        else if (oldName && /^reference$/i.test(oldName)) l.isGuide = undefined;
       });
     }
   }

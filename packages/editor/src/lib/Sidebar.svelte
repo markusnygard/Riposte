@@ -254,7 +254,7 @@
   {#if !collapsed.sets}
     <ul class="sets">
       {#each ed.sets as s (s.root + s.name)}
-        <li>
+        <li class="set-row">
           <button
             class:active={ed.setRef?.root === s.root && ed.setRef?.name === s.name}
             title="Click to open the set (pick a scene below) — double-click for set options"
@@ -264,6 +264,10 @@
             {s.name}
             <span class="dim">{s.root === 'examples' ? 'demo' : ''}</span>
           </button>
+          {#if s.root === 'projects'}
+            <button class="rowbtn" title="Duplicate set" onclick={(e) => { e.stopPropagation(); void ed.duplicateSet(s); }}>⧉</button>
+            <button class="rowbtn remove" title="Delete set" onclick={(e) => { e.stopPropagation(); void ed.deleteSet(s); }}>✕</button>
+          {/if}
         </li>
       {/each}
     </ul>

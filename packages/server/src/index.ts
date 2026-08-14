@@ -12,7 +12,7 @@
  */
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { mkdir, readFile, readdir, stat, writeFile, unlink, rename, rmdir } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, stat, writeFile, unlink, rename, rmdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -103,6 +103,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (path === '/api/set') return apiSetBundle(url, res);
   if (path === '/api/assets') return apiAssets(url, res);
   if (path === '/api/set/create' && req.method === 'POST') return apiCreateSet(req, res);
+  if (path === '/api/set/delete' && req.method === 'POST') return apiDeleteSet(req, res);
+  if (path === '/api/set/duplicate' && req.method === 'POST') return apiDuplicateSet(req, res);
   if (path === '/api/set/import-loo' && req.method === 'POST') return apiImportLoo(url, req, res);
   if (path === '/api/assets/upload' && req.method === 'POST') return apiUploadAsset(url, req, res);
   if (path === '/api/scene' && req.method === 'PUT') return apiSaveScene(req, res);
@@ -498,6 +500,57 @@ async function apiCreateSet(req: IncomingMessage, res: ServerResponse): Promise<
   await writeFile(join(dir, 'set.json'), JSON.stringify(set, null, 2) + '\n', 'utf8');
   await seedStockPresets(dir); // every new set starts with the stock intros/outros
   return json(res, { ok: true, name });
+}
+
+/** Delete a set folder entirely. Only allowed for sets in projects/ (not examples/). */
+async function apiDeleteSet(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const body = (await readBody(req)) as { root: string; name: string };
+  if (body.root !== 'projects') throw Object.assign(new Error('can only delete sets in projects/'), { status: 400 });
+  const dir = join(projectsDir, body.name);
+  try {
+    await stat(join(dir, 'set.json'));
+  } catch {
+    throw Object.assign(new Error(`set "${body.name}" not found`), { status: 404 });
+  }
+  await rm(dir, { recursive: true, force: true });
+  broadcast('set-deleted', { root: body.root, name: body.name });
+  return json(res, { ok: true });
+}
+
+/** Duplicate a set under a new name. Copies to projects/<newName>/. */
+async function apiDuplicateSet(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const body = (await readBody(req)) as { root: string; name: string; newName: string };
+  const newName = (body.newName ?? '').trim();
+  if (!/^[\w .()-]+$/.test(newName) || !newName) {
+    throw Object.assign(new Error('bad set name'), { status: 400 });
+  }
+  const url = new URL(`/?root=${encodeURIComponent(body.root)}&name=${encodeURIComponent(body.name)}`, 'http://x');
+  const srcDir = setDirOf(url);
+  const dstDir = join(projectsDir, newName);
+  try {
+    await stat(join(dstDir, 'set.json'));
+    throw Object.assign(new Error(`set "${newName}" already exists`), { status: 409 });
+  } catch (err) {
+    if ((err as { status?: number }).status === 409) throw err;
+  }
+  await copyDir(srcDir, dstDir);
+  // Update the set name in the copied set.json
+  const set = JSON.parse(await readFile(join(dstDir, 'set.json'), 'utf8')) as { name: string };
+  set.name = newName;
+  await writeFile(join(dstDir, 'set.json'), JSON.stringify(set, null, 2) + '\n', 'utf8');
+  broadcast('set-created', { root: 'projects', name: newName });
+  return json(res, { ok: true, name: newName });
+}
+
+/** Recursive directory copy for set duplication. */
+async function copyDir(src: string, dst: string): Promise<void> {
+  await mkdir(dst, { recursive: true });
+  for (const entry of await readdir(src, { withFileTypes: true })) {
+    const s = join(src, entry.name);
+    const d = join(dst, entry.name);
+    if (entry.isDirectory()) await copyDir(s, d);
+    else await writeFile(d, await readFile(s));
+  }
 }
 
 /**
