@@ -213,9 +213,11 @@
     if (img.naturalWidth) previewDim = `${img.naturalWidth}×${img.naturalHeight}`;
   }
 
-  // ---- file pickers (new set from .loo, asset upload) ------------------------
+  // ---- file pickers (new set from .loo, asset upload, .set/.rip bundles) ----
   let looInput = $state<HTMLInputElement>();
   let assetInput = $state<HTMLInputElement>();
+  let setInput = $state<HTMLInputElement>();
+  let sceneInput = $state<HTMLInputElement>();
 
   function pickedLoo(): void {
     const files = [...(looInput?.files ?? [])];
@@ -227,6 +229,18 @@
     const files = [...(assetInput?.files ?? [])];
     if (assetInput) assetInput.value = '';
     void ed.uploadAssets(files);
+  }
+
+  function pickedSet(): void {
+    const f = setInput?.files?.[0];
+    if (setInput) setInput.value = '';
+    if (f) void ed.openSetFile(f);
+  }
+
+  function pickedScene(): void {
+    const f = sceneInput?.files?.[0];
+    if (sceneInput) sceneInput.value = '';
+    if (f) void ed.importSceneFile(f);
   }
 </script>
 
@@ -245,10 +259,13 @@
 <aside>
   <input class="ghost" type="file" multiple accept=".loo" bind:this={looInput} onchange={pickedLoo} />
   <input class="ghost" type="file" multiple accept="image/*,.png,.jpg,.jpeg,.webp,.svg,.gif,.ttf,.otf,.woff,.woff2" bind:this={assetInput} onchange={pickedAssets} />
+  <input class="ghost" type="file" accept=".set" bind:this={setInput} onchange={pickedSet} />
+  <input class="ghost" type="file" accept=".rip" bind:this={sceneInput} onchange={pickedScene} />
 
   <h2 class="hrow">
     <button class="linkish" onclick={() => toggle('sets')}>{collapsed.sets ? '▸' : '▾'} Sets</button>
     <button class="hbtn wide" title="Import Loopic .loo project files into a new or existing set" onclick={() => looInput?.click()}>+ .loo</button>
+    <button class="hbtn wide" title="Open a saved set — .set project file (all scenes + assets)" onclick={() => setInput?.click()}>Open Set</button>
     <button class="hbtn" title="New empty set" onclick={() => ed.createSet()}>+</button>
   </h2>
   {#if !collapsed.sets}
@@ -264,6 +281,9 @@
             {s.name}
             <span class="dim">{s.root === 'examples' ? 'demo' : ''}</span>
           </button>
+          {#if s.root === 'projects'}
+            <button class="rowbtn" title="Save set as .set (all scenes + assets)" onclick={(e) => { e.stopPropagation(); ed.saveSetAs(s); }}>🖫︎</button>
+          {/if}
         </li>
       {/each}
     </ul>
@@ -275,6 +295,7 @@
         {collapsed.scenes ? '▸' : '▾'} Scenes
         <span class="dim">({hiddenCount ? `${ed.setRef.scenes.length - hiddenCount}/` : ''}{ed.setRef.scenes.length})</span>
       </button>
+      <button class="hbtn wide" title="Import a saved scene — .rip template file into this set" onclick={() => sceneInput?.click()}>+ scene</button>
       {#if hiddenCount > 0 || showHidden}
         <button
           class="hbtn"
@@ -306,6 +327,7 @@
                 title={hiddenScenes[file] ? 'Hidden — click to show in the list again' : 'Hide from this list (view only — export/deploy unaffected)'}
                 onclick={() => toggleSceneHidden(file)}
               >👁</button>
+              <button class="rowbtn" title="Save scene as .rip (scene + its components + referenced assets)" onclick={() => ed.saveSceneAs(file)}>🖫︎</button>
               <button class="rowbtn" title="Make this a component — reusable, embeddable in scenes (moves to the Components list; not exported as its own template)" onclick={() => ed.convertScene(file, 'component')}>▣</button>
               <button class="rowbtn" title="Duplicate scene" onclick={() => ed.duplicateScene(file)}>⧉</button>
               <button class="rowbtn remove" title="Delete scene (file included)" onclick={() => ed.removeScene(file)}>✕</button>
@@ -465,6 +487,31 @@
         </div>
       {/if}
     {/if}
+  {/if}
+
+  {#if ed.pendingSetImport || ed.pendingSceneImport}
+    {@const kind = ed.pendingSetImport ? 'set' : 'scene'}
+    {@const label = kind === 'set' ? 'Set' : 'Scene'}
+    {@const exists = ed.pendingSetImport ? ed.pendingSetImport['name'] : ed.pendingSceneImport?.['name']}
+    <div class="overlay" role="presentation" onclick={() => ed.cancelConflict()}>
+      <div class="dialog" role="dialog" onclick={(e) => e.stopPropagation()}>
+        <h3>{label} "{ed.conflictDefaultName}" already exists</h3>
+        <p>Overwrite the existing {label.toLowerCase()}, or import it under a new name.</p>
+        <label class="row">
+          <span>New name</span>
+          <input
+            bind:value={ed.conflictNewName}
+            placeholder={String(ed.conflictDefaultName ?? '')}
+            onkeydown={(e) => { if (e.key === 'Enter') void ed.resolveConflict(kind, ed.conflictNewName, false); }}
+          />
+        </label>
+        <div class="btnrow">
+          <button onclick={() => void ed.resolveConflict(kind, ed.conflictNewName, false)} disabled={!ed.conflictNewName.trim()}>Import with new name</button>
+          <button onclick={() => void ed.resolveConflict(kind, ed.conflictNewName, true)}>Overwrite</button>
+          <button class="danger" onclick={() => ed.cancelConflict()}>Cancel</button>
+        </div>
+      </div>
+    </div>
   {/if}
 </aside>
 
@@ -661,4 +708,47 @@
   }
   .preview .cap .capname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .preview .cap .dim { flex: none; }
+  /* bundle import conflict dialog */
+  .overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: rgba(0, 0, 0, 0.5);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .dialog {
+    width: min(380px, 90vw);
+    background: #1f2229;
+    border: 1px solid #3a3f4b;
+    border-radius: 8px;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .dialog h3 { margin: 0; font-size: 13px; }
+  .dialog p { margin: 0; font-size: 12px; color: #aab; }
+  .dialog .row { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #aab; }
+  .dialog input {
+    background: #16181d;
+    border: 1px solid #3a3f4b;
+    border-radius: 4px;
+    color: #eee;
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+  .btnrow { display: flex; gap: 8px; justify-content: flex-end; }
+  .btnrow button {
+    background: #2a2e38;
+    border: 1px solid #3a3f4b;
+    color: #eee;
+    border-radius: 5px;
+    padding: 6px 10px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .btnrow button:disabled { opacity: 0.5; cursor: default; }
+  .btnrow button.danger { background: #703434; }
 </style>

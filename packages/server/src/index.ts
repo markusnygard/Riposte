@@ -21,6 +21,13 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { exportSet, syncDir, checkContract, type ContractReport } from '@riposte/exporter';
 import { importLoo } from '@riposte/importer';
+import {
+  buildSceneBundle,
+  buildSetBundle,
+  importSceneBundle,
+  importSetBundle,
+  parseBundle,
+} from './project-bundle.ts';
 import { startAmcp, getAmcpState, setAmcpPorts } from './amcp.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -103,6 +110,10 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (path === '/api/set') return apiSetBundle(url, res);
   if (path === '/api/assets') return apiAssets(url, res);
   if (path === '/api/set/create' && req.method === 'POST') return apiCreateSet(req, res);
+  if (path === '/api/set/export-set' && req.method === 'GET') return apiExportSet(url, res);
+  if (path === '/api/set/export-scene' && req.method === 'GET') return apiExportScene(url, res);
+  if (path === '/api/set/import-set' && req.method === 'POST') return apiImportSet(req, res);
+  if (path === '/api/set/import-scene' && req.method === 'POST') return apiImportScene(url, req, res);
   if (path === '/api/set/import-loo' && req.method === 'POST') return apiImportLoo(url, req, res);
   if (path === '/api/assets/upload' && req.method === 'POST') return apiUploadAsset(url, req, res);
   if (path === '/api/scene' && req.method === 'PUT') return apiSaveScene(req, res);
@@ -500,12 +511,61 @@ async function apiCreateSet(req: IncomingMessage, res: ServerResponse): Promise<
   return json(res, { ok: true, name });
 }
 
+/** Download a bundle file (custom extension so email filters don't block it). */
+function download(res: import('node:http').ServerResponse, filename: string, content: string): void {
+  res.writeHead(200, {
+    'content-type': 'application/octet-stream',
+    'content-disposition': `attachment; filename="${filename}"`,
+    'cache-control': 'no-store',
+  });
+  res.end(content);
+}
+
+/** Save Set As — the whole project (all scenes + shared assets) as a `.set` download. */
+async function apiExportSet(url: URL, res: ServerResponse): Promise<void> {
+  const dir = setDirOf(url);
+  const bundle = await buildSetBundle(dir);
+  return download(res, `${bundle.name}.set`, JSON.stringify(bundle, null, 2));
+}
+
+/** Save Scene As — one scene/template (+ its components + referenced assets) as a `.rip` download. */
+async function apiExportScene(url: URL, res: ServerResponse): Promise<void> {
+  const dir = setDirOf(url);
+  const scene = url.searchParams.get('scene') ?? '';
+  if (!SCENE_FILE_RE.test(scene)) throw Object.assign(new Error('bad scene file'), { status: 400 });
+  const set = JSON.parse(await readFile(join(dir, 'set.json'), 'utf8')) as import('@riposte/shared').SetDoc;
+  const bundle = await buildSceneBundle(dir, set, scene);
+  return download(res, `${bundle.name}.rip`, JSON.stringify(bundle, null, 2));
+}
+
+/** Open Set — import a `.set` bundle into projects/. Exists + no overwrite → 409. */
+async function apiImportSet(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const body = (await readBody(req)) as { project?: unknown; name?: string; overwrite?: boolean };
+  if (body.project == null) throw Object.assign(new Error('project bundle required'), { status: 400 });
+  const bundle = parseBundle(body.project);
+  if (bundle.format !== 'riposte-set') throw Object.assign(new Error('expected a .set bundle'), { status: 400 });
+  const r = await importSetBundle(bundle, projectsDir, body.name, body.overwrite === true);
+  broadcast('set-created', { root: 'projects', name: r.name });
+  return json(res, { ok: true, name: r.name });
+}
+
+/** Import Scene — merge a `.rip` bundle into the currently open set. */
+async function apiImportScene(url: URL, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const dir = setDirOf(url);
+  const body = (await readBody(req)) as { scene?: unknown; overwrite?: boolean };
+  if (body.scene == null) throw Object.assign(new Error('scene bundle required'), { status: 400 });
+  const bundle = parseBundle(body.scene);
+  if (bundle.format !== 'riposte-scene') throw Object.assign(new Error('expected a .rip bundle'), { status: 400 });
+  const r = await importSceneBundle(dir, bundle, body.overwrite === true);
+  broadcast('set-updated', { root: url.searchParams.get('root') ?? 'projects', name: url.searchParams.get('name') ?? '' });
+  return json(res, { ok: true, sceneFile: r.sceneFile });
+}
+
 /**
  * Import an uploaded .loo file into a set (?root=&name=&filename=).
  * The body is the raw file; it lands in a temp file so the existing
  * importer (shared asset pool, migration passes) does the real work.
- */
-async function apiImportLoo(url: URL, req: IncomingMessage, res: ServerResponse): Promise<void> {
+ */async function apiImportLoo(url: URL, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const dir = setDirOf(url);
   const filename = basename(url.searchParams.get('filename') ?? 'upload.loo');
   const bytes = await readRawBody(req);
