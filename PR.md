@@ -157,6 +157,33 @@ Three lessons, each with a rule for PRs here:
 
 ---
 
+## Actual PR branches (2026-08-14)
+
+Pushed to `markusnygard/Riposte` (fork), all based on `origin/master` (upstream).
+Open each against `rschurade/Riposte:master`. No `gh` CLI available, so create them
+via these compare links (one click → New pull request):
+
+| PR | Branch | Diff vs upstream |
+|---|---|---|
+| 1. Runtime autoSize text anchor | `pr/runtime-text-anchor` | https://github.com/rschurade/Riposte/compare/master...markusnygard:pr/runtime-text-anchor |
+| 2. Text Inspector: border-radius + auto-size | `pr/editor-text-inspector` | https://github.com/rschurade/Riposte/compare/master...markusnygard:pr/editor-text-inspector |
+| 3. Runtime: size-bind to longest text | `pr/runtime-sizebind-longest` | https://github.com/rschurade/Riposte/compare/master...markusnygard:pr/runtime-sizebind-longest |
+| 4. Runtime: lifecycle listeners + stop(skipAnimation) | `pr/runtime-lifecycle` | https://github.com/rschurade/Riposte/compare/master...markusnygard:pr/runtime-lifecycle |
+| 5. SPX + OGraf export modes + export dialog | `pr/export-spx-ograf` | https://github.com/rschurade/Riposte/compare/master...markusnygard:pr/export-spx-ograf |
+| 6. Editor: set management (duplicate/delete + reference guides) | `pr/editor-set-management` | https://github.com/rschurade/Riposte/compare/master...markusnygard:pr/editor-set-management |
+| 7. Importer: Loopic .loo fixes | `pr/importer-loopic-fixes` | https://github.com/rschurade/Riposte/compare/master...markusnygard:pr/importer-loopic-fixes |
+| 8. Portable project bundles (.set/.rip) | `pr/project-bundles` | https://github.com/rschurade/Riposte/compare/master...markusnygard:pr/project-bundles |
+
+**Merge order matters:** PR 4 (runtime lifecycle) must merge before PR 5 — the
+OGraf bridge calls `onPaused`/`onEnded`/`stop({skipAnimation})`. PR 5 is branched
+off `pr/runtime-lifecycle`, so its diff against upstream currently includes
+`runtime.ts`; once PR 4 merges, that file drops out of PR 5's diff automatically.
+
+Each branch typechecks/builds on its own; the round-trip test
+(`tools/project-bundle-test.mjs`, 18 assertions) passes on `pr/project-bundles`.
+
+---
+
 ## Packaging / hygiene notes
 
 - `COMMITS.md` (added in `a71822d`, 148 lines) — local notes file; decide whether it ships
