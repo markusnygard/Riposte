@@ -288,6 +288,35 @@ export function buildScene(scene: SceneDoc, root: HTMLElement, opts: BuildOption
   const sizeAppliers: (() => void)[] = [];
   for (const { el, node } of registry.sizeBinds) {
     const bind = el.sizeBind!;
+    // sourceId "*" = bind to the longest text element in the scene
+    if (bind.sourceId === '*') {
+      const axis = bind.axis ?? 'x';
+      const authoredW = Number(el.style.width?.value) || 0;
+      const allSources = [...registry.textContent.values()];
+      if (allSources.length === 0) continue;
+      sizeAppliers.push(() => {
+        let maxW = 0;
+        let maxH = 0;
+        for (const src of allSources) {
+          const m = measureContent(src.node, src.span.innerHTML);
+          if (m.w > maxW) { maxW = m.w; maxH = m.h; }
+        }
+        if (maxW <= 0 && maxH <= 0) return;
+        if (axis !== 'y') {
+          const w = maxW + 2 * (bind.padX ?? 0);
+          node.style.width = `${w}px`;
+          const grow = bind.grow ?? 'center';
+          if (grow !== 'center' && authoredW > 0) {
+            const off = (w - authoredW) / 2;
+            node.style.marginLeft = `${grow === 'left' ? off : -off}px`;
+          }
+        }
+        if (axis !== 'x') {
+          node.style.height = `${maxH + 2 * (bind.padY ?? 0)}px`;
+        }
+      });
+      continue;
+    }
     const src = registry.textContent.get(bind.sourceId);
     if (!src) {
       console.warn(`riposte: sizeBind source "${bind.sourceId}" is not a text element — ignored`);
